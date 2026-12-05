@@ -1,0 +1,30 @@
+[package]
+name = "hkbus-tui"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Hong Kong bus next-arrival board for the terminal"
+license = "MIT"
+repository = "https://github.com/yyorkchan/hkbus-tui"
+readme = "README.md"
+keywords = ["hk", "bus", "eta", "cli", "tui"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "hkbus"
+path = "src/main.rs"
+
+[lib]
+name = "hkbus_tui"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+ureq = { version = "3.6", features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+jiff = "1.1"
+unicode-width = "0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
