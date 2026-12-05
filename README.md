@@ -20,6 +20,14 @@ cargo install --git https://github.com/yyorkchan/hkbus-tui      # 由原始碼�
 # 或者由 GitHub Releases 下載 hkbus-aarch64-apple-darwin.tar.gz
 ```
 
+由本機 clone 開發時，`cargo build` **唔會**把 `hkbus` 放上 `PATH`（只會留在
+`target/debug/`）。要喺終端直接打 `hkbus`：
+
+```sh
+cargo install --path . --locked     # 安裝到 ~/.cargo/bin（需 ~/.cargo/bin 在 PATH）
+cargo run -- 1A 12                  # 或者唔安裝，直接跑
+```
+
 ```sh
 hkbus 1A              # 用已記住嘅站；未記住就列出 1A 全部站
 hkbus 1A 12           # 第 12 個站
