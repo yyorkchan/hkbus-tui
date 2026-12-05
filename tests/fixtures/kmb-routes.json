@@ -1,0 +1,50 @@
+{
+ "type": "Route",
+ "version": "1.0",
+ "data": [
+  {
+   "route": "1A",
+   "bound": "O",
+   "service_type": "1",
+   "orig_en": "SAU MAU PING (CENTRAL)",
+   "orig_tc": "中秀茂坪",
+   "orig_sc": "中秀茂坪",
+   "dest_en": "STAR FERRY",
+   "dest_tc": "尖沙咀碼頭",
+   "dest_sc": "尖沙咀码头"
+  },
+  {
+   "route": "1A",
+   "bound": "I",
+   "service_type": "1",
+   "orig_en": "STAR FERRY",
+   "orig_tc": "尖沙咀碼頭",
+   "orig_sc": "尖沙咀码头",
+   "dest_en": "SAU MAU PING (CENTRAL)",
+   "dest_tc": "中秀茂坪",
+   "dest_sc": "中秀茂坪"
+  },
+  {
+   "route": "E33",
+   "bound": "O",
+   "service_type": "1",
+   "orig_en": "TUEN MUN CENTRAL",
+   "orig_tc": "屯門巿中心",
+   "orig_sc": "屯门巿中心",
+   "dest_en": "AIRPORT (GROUND TRANSPORTATION CENTRE)",
+   "dest_tc": "機場(地面運輸中心)",
+   "dest_sc": "机场(地面运输中心)"
+  },
+  {
+   "route": "E33",
+   "bound": "I",
+   "service_type": "1",
+   "orig_en": "AIRPORT (GROUND TRANSPORTATION CENTRE)",
+   "orig_tc": "機場(地面運輸中心)",
+   "orig_sc": "机场(地面运输中心)",
+   "dest_en": "TUEN MUN CENTRAL",
+   "dest_tc": "屯門巿中心",
+   "dest_sc": "屯门巿中心"
+  }
+ ]
+}

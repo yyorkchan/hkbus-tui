@@ -2,7 +2,9 @@
 
 use crate::http::Http;
 use crate::model::{Direction, Eta, Operator, Route, RouteStop, Stop};
-use crate::provider::{Cached, Error, Provider, envelope_data, optional_field, text_field};
+use crate::provider::{
+    Cached, Error, Provider, STOP_TTL, envelope_data, optional_field, text_field,
+};
 use jiff::Timestamp;
 
 const BASE: &str = "https://data.etabus.gov.hk/v1/transport/kmb";
@@ -55,7 +57,9 @@ impl<H: Http + Sync> Provider for Client<H> {
 
     fn stop(&self, id: &str, now: Timestamp) -> Result<Stop, Error> {
         let url = format!("{BASE}/stop/{id}");
-        let body = self.cached.get(&url, &format!("kmb-stop-{id}"), now)?;
+        let body = self
+            .cached
+            .get_with_ttl(&url, &format!("kmb-stop-{id}"), STOP_TTL, now)?;
         parse_stop(&body)
     }
 
@@ -88,20 +92,25 @@ pub fn parse_routes(body: &str) -> Result<Vec<Route>, Error> {
     let items = data
         .as_array()
         .ok_or_else(|| Error::Parse("KF route list is not an array".to_string()))?;
-    Ok(items
-        .iter()
-        .map(|item| Route {
+    let mut routes = Vec::with_capacity(items.len());
+    for item in items {
+        // An unknown bound cannot be fetched: guessing "outbound" would serve the
+        // opposite direction's stop list, which is worse than omitting the route.
+        let Some(direction) = Direction::from_code(&text_field(item, "bound")) else {
+            continue;
+        };
+        routes.push(Route {
             operator: Operator::Kmb,
             route: text_field(item, "route"),
-            direction: Direction::from_code(&text_field(item, "bound"))
-                .unwrap_or(Direction::Outbound),
+            direction,
             service_type: text_field(item, "service_type"),
             orig_tc: text_field(item, "orig_tc"),
             orig_en: text_field(item, "orig_en"),
             dest_tc: text_field(item, "dest_tc"),
             dest_en: text_field(item, "dest_en"),
-        })
-        .collect())
+        });
+    }
+    Ok(routes)
 }
 
 pub fn parse_route_stops(body: &str) -> Result<Vec<RouteStop>, Error> {
@@ -111,14 +120,20 @@ pub fn parse_route_stops(body: &str) -> Result<Vec<RouteStop>, Error> {
         .ok_or_else(|| Error::Parse("route-stop is not an array".to_string()))?;
     let mut stops: Vec<RouteStop> = items
         .iter()
-        .map(|item| RouteStop {
-            seq: text_field(item, "seq").parse().unwrap_or(0),
-            stop: Stop {
-                id: text_field(item, "stop"),
-                ..Stop::default()
-            },
+        .map(|item| {
+            let raw_seq = text_field(item, "seq");
+            let seq = raw_seq
+                .parse::<u32>()
+                .map_err(|_| Error::Parse(format!("bad seq \"{raw_seq}\" in route-stop")))?;
+            Ok(RouteStop {
+                seq,
+                stop: Stop {
+                    id: text_field(item, "stop"),
+                    ..Stop::default()
+                },
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, Error>>()?;
     stops.sort_by_key(|s| s.seq);
     Ok(stops)
 }

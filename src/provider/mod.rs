@@ -57,8 +57,19 @@ impl<H: Http> Cached<H> {
     ///
     /// A cache write failure is not fatal: the body is still returned.
     pub fn get(&self, url: &str, cache_key: &str, now: Timestamp) -> Result<String, Error> {
+        self.get_with_ttl(url, cache_key, self.ttl, now)
+    }
+
+    /// Reference data ages at different rates: stop names outlive stop orders.
+    pub fn get_with_ttl(
+        &self,
+        url: &str,
+        cache_key: &str,
+        ttl: Duration,
+        now: Timestamp,
+    ) -> Result<String, Error> {
         let path = self.cache_dir.join(format!("{cache_key}.json"));
-        if catalog::is_fresh(&path, self.ttl, now) {
+        if catalog::is_fresh(&path, ttl, now) {
             if let Ok(body) = std::fs::read_to_string(&path) {
                 return Ok(body);
             }
@@ -76,7 +87,7 @@ impl<H: Http> Cached<H> {
 }
 
 /// Fill in stop names, a few lookups at a time. Names never change.
-pub fn fill_names<P: Provider + Sync + ?Sized>(
+pub fn fill_names_any<P: Provider + Sync + ?Sized>(
     provider: &P,
     stops: &mut [RouteStop],
     now: Timestamp,
@@ -99,6 +110,11 @@ pub fn fill_names<P: Provider + Sync + ?Sized>(
             });
         }
     });
+}
+
+/// Filler for callers that only have a `&dyn Provider`.
+pub fn fill_names(provider: &(dyn Provider + Sync), stops: &mut [RouteStop], now: Timestamp) {
+    fill_names_any(provider, stops, now)
 }
 
 /// Shared by both adapters: `{"data": ...}` is the only envelope either uses.

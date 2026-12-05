@@ -32,6 +32,16 @@ impl Config {
             .find(|pin| pin.route.to_uppercase() == wanted)
     }
 
+    /// The pin that answers for this exact route, if there is one.
+    pub fn pinned_stop_for(&self, route: &Route) -> Option<&Pin> {
+        self.pins.iter().find(|pin| {
+            pin.operator == route.operator
+                && pin.direction == route.direction
+                && pin.service_type == route.service_type
+                && pin.route.eq_ignore_ascii_case(&route.route)
+        })
+    }
+
     /// Add or replace the pin for a route + operator + direction.
     pub fn pin(&mut self, route: &Route, stop: &Stop, seq: u32) {
         self.pins.retain(|pin| {
@@ -60,24 +70,26 @@ impl Config {
     }
 }
 
-/// Keep only the routes a pin points at. No pin, no narrowing.
-pub fn narrow_to_pin<'a>(routes: &'a [Route], pin: Option<&Pin>) -> Vec<&'a Route> {
-    let Some(pin) = pin else {
-        return routes.iter().collect();
-    };
-    let narrowed: Vec<&Route> = routes
+/// Keep only the routes some pin points at. No matching pin, no narrowing.
+///
+/// A route number can be pinned for two operators at once (KMB 2 and CTB 2 are
+/// different buses), so every matching pin gets to keep its own route.
+pub fn routes_with_pins<'a>(routes: &'a [Route], pins: &[Pin]) -> Vec<&'a Route> {
+    let kept: Vec<&Route> = routes
         .iter()
         .filter(|route| {
-            route.operator == pin.operator
-                && route.direction == pin.direction
-                && route.route.eq_ignore_ascii_case(&pin.route)
+            pins.iter().any(|pin| {
+                pin.operator == route.operator
+                    && pin.direction == route.direction
+                    && route.route.eq_ignore_ascii_case(&pin.route)
+            })
         })
         .collect();
     // A pin for a route that no longer exists must not hide everything.
-    if narrowed.is_empty() {
+    if kept.is_empty() {
         routes.iter().collect()
     } else {
-        narrowed
+        kept
     }
 }
 

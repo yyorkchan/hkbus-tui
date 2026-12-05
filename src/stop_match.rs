@@ -44,6 +44,25 @@ pub fn select_stops<'a>(stops: &'a [RouteStop], selector: &Selector) -> Vec<&'a 
     }
 }
 
+/// Fill in names when the selector needs them, then select.
+///
+/// A name selector is meaningless against the id-only stop list that a
+/// route-stop payload returns, so this is the only correct entry point.
+pub fn resolve_matches<P: crate::provider::Provider + Sync + ?Sized>(
+    provider: &P,
+    stops: &mut [RouteStop],
+    selector: &Selector,
+    now: jiff::Timestamp,
+) -> Vec<(u32, crate::model::Stop)> {
+    if matches!(selector, Selector::Name(_)) {
+        crate::provider::fill_names_any(provider, stops, now);
+    }
+    select_stops(stops, selector)
+        .into_iter()
+        .map(|route_stop| (route_stop.seq, route_stop.stop.clone()))
+        .collect()
+}
+
 /// The error to report when nothing matched.
 pub fn no_match(selector: &Selector) -> Error {
     match selector {

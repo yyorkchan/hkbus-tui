@@ -243,7 +243,7 @@ fn a_cache_hit_avoids_the_network() {
         cache_dir: dir.clone(),
         ttl: Duration::from_secs(3600),
     };
-    let now = at("2026-12-05T12:00:00+08:00");
+    let now = jiff::Timestamp::now();
     assert_eq!(cached.get("u", "k", now).unwrap(), "body");
     assert_eq!(cached.get("u", "k", now).unwrap(), "body");
     assert_eq!(cached.http.calls(), 1, "second read must hit the cache");
@@ -263,7 +263,7 @@ fn an_expired_cache_entry_is_refetched() {
         cache_dir: dir.clone(),
         ttl: Duration::from_secs(0),
     };
-    let now = at("2026-12-05T12:00:00+08:00");
+    let now = jiff::Timestamp::now();
     assert_eq!(cached.get("u", "k", now).unwrap(), "first");
     assert_eq!(cached.get("u", "k", now).unwrap(), "second");
     assert_eq!(cached.http.calls(), 2);
@@ -281,9 +281,7 @@ fn a_failed_fetch_is_reported() {
         cache_dir: dir.clone(),
         ttl: Duration::from_secs(0),
     };
-    let err: Error = cached
-        .get("u", "k", at("2026-12-05T12:00:00+08:00"))
-        .unwrap_err();
+    let err: Error = cached.get("u", "k", jiff::Timestamp::now()).unwrap_err();
     assert!(err.to_string().contains("500"), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -303,6 +301,10 @@ fn watch_interval_defaults_and_parses() {
     assert_eq!(parse_interval("15s").unwrap(), Duration::from_secs(15));
     assert_eq!(parse_interval("2m").unwrap(), Duration::from_secs(120));
     assert!(parse_interval("30").is_err());
+    assert!(
+        parse_interval("18446744073709551615m").is_err(),
+        "an interval that overflows must be a usage error, not a panic"
+    );
 }
 
 /// 15. No arguments is an error with a usage hint, not a panic.
@@ -337,24 +339,37 @@ fn config_round_trips() {
 ///     route never prints the opposite direction's stop list.
 #[test]
 fn a_pin_narrows_the_routes() {
-    use hkbus_tui::config::narrow_to_pin;
+    use hkbus_tui::config::routes_with_pins;
 
     let mut cfg = Config::default();
     cfg.pin(&route_1a(), &stop_ngau_tau_kok(), 12);
-    let pin = cfg.pinned_stop("1A").unwrap();
 
     let mut inbound = route_1a();
     inbound.direction = Direction::Inbound;
     inbound.orig_tc = "竹園邨".to_string();
     inbound.dest_tc = "中環 (港澳碼頭)".to_string();
 
-    let both = vec![route_1a(), inbound];
-    let narrowed = narrow_to_pin(&both, Some(pin));
+    let both = vec![route_1a(), inbound.clone()];
+    let narrowed = routes_with_pins(&both, &cfg.pins);
     assert_eq!(narrowed.len(), 1, "only the pinned direction survives");
     assert_eq!(narrowed[0].direction, Direction::Outbound);
 
     // No pin at all: both directions are still shown.
-    assert_eq!(narrow_to_pin(&both, None).len(), 2);
+    assert_eq!(routes_with_pins(&both, &[]).len(), 2);
+
+    // One route number can be pinned for two operators; both must survive.
+    let mut ctb_2 = route_1a();
+    ctb_2.operator = hkbus_tui::model::Operator::Ctb;
+    ctb_2.route = "1A".to_string();
+    let mut cfg2 = Config::default();
+    cfg2.pin(&route_1a(), &stop_ngau_tau_kok(), 12);
+    cfg2.pin(&ctb_2, &stop_ngau_tau_kok(), 3);
+    let both_operators = vec![route_1a(), ctb_2];
+    assert_eq!(
+        routes_with_pins(&both_operators, &cfg2.pins).len(),
+        2,
+        "a second operator's pin must not be discarded"
+    );
 }
 
 /// 18. `--json` never mixes human prose into the stream.
@@ -366,6 +381,146 @@ fn json_stop_list_is_machine_readable() {
         serde_json::from_str(&hkbus_tui::format::format_stops_json(&stops)).unwrap();
     assert_eq!(json["stops"][11]["seq"], 12);
     assert_eq!(json["stops"][11]["name_tc"], "牛頭角下邨");
+}
+
+/// 19. A name selector resolves against fetched names, not against the empty
+///     placeholders a route-stop payload leaves behind.
+#[test]
+fn name_selector_resolves_against_fetched_names() {
+    use hkbus_tui::stop_match::resolve_matches;
+
+    let mut stops = kmb::parse_route_stops(&fixture("kmb-route-stop-1A-outbound.json")).unwrap();
+    let provider = OneStopProvider::new(&fixture("kmb-stop.json"));
+
+    let matches = resolve_matches(
+        &provider,
+        &mut stops,
+        &Selector::Name("牛頭角".to_string()),
+        at("2026-12-05T12:00:00+08:00"),
+    );
+    assert_eq!(matches.len(), 1, "the stop name must be looked up first");
+    assert_eq!(matches[0].0, 12);
+
+    // A seq selector never pays for name lookups.
+    let seq_matches = resolve_matches(
+        &provider,
+        &mut stops,
+        &Selector::Seq(12),
+        at("2026-12-05T12:00:00+08:00"),
+    );
+    assert_eq!(seq_matches.len(), 1);
+}
+
+/// A provider that only knows how to answer stop lookups.
+struct OneStopProvider {
+    stop_json: String,
+}
+
+impl OneStopProvider {
+    fn new(stop_json: &str) -> Self {
+        Self {
+            stop_json: stop_json.to_string(),
+        }
+    }
+}
+
+impl hkbus_tui::provider::Provider for OneStopProvider {
+    fn operator(&self) -> hkbus_tui::model::Operator {
+        hkbus_tui::model::Operator::Kmb
+    }
+    fn routes(&self, _now: jiff::Timestamp) -> Result<Vec<Route>, Error> {
+        unreachable!("not needed")
+    }
+    fn route_stops(
+        &self,
+        _route: &Route,
+        _now: jiff::Timestamp,
+    ) -> Result<Vec<hkbus_tui::model::RouteStop>, Error> {
+        unreachable!("not needed")
+    }
+    fn stop(&self, id: &str, _now: jiff::Timestamp) -> Result<Stop, Error> {
+        if id == "52AE04E9C3E77BE1" {
+            let mut stop = kmb::parse_stop(&self.stop_json)?;
+            stop.id = id.to_string();
+            return Ok(stop);
+        }
+        Ok(Stop {
+            id: id.to_string(),
+            name_tc: format!("其他站 {id}"),
+            name_en: format!("other stop {id}"),
+        })
+    }
+    fn etas(
+        &self,
+        _route: &Route,
+        _stop: &Stop,
+        _seq: u32,
+        _now: jiff::Timestamp,
+    ) -> Result<Vec<Eta>, Error> {
+        unreachable!("not needed")
+    }
+}
+
+/// 20. Route lists parse, and an unknown bound is skipped rather than
+///     mislabelled as outbound.
+#[test]
+fn route_lists_parse_and_unknown_bounds_are_skipped() {
+    let kmb_routes = kmb::parse_routes(&fixture("kmb-routes.json")).unwrap();
+    assert_eq!(kmb_routes.len(), 4);
+    assert!(
+        kmb_routes.iter().any(|r| r.route == "E33"
+            && r.direction == Direction::Outbound
+            && r.service_type == "1")
+    );
+
+    let poisoned = r#"{"data":[{"route":"9","bound":"X","service_type":1,
+        "orig_tc":"a","orig_en":"a","dest_tc":"b","dest_en":"b"}]}"#;
+    assert!(
+        kmb::parse_routes(poisoned).unwrap().is_empty(),
+        "an unparseable bound must not become outbound"
+    );
+
+    let ctb_routes = ctb::parse_routes(&fixture("ctb-routes.json")).unwrap();
+    assert_eq!(ctb_routes.len(), 4, "each CTB route yields both directions");
+    let inbound = ctb_routes
+        .iter()
+        .find(|r| r.route == "1" && r.direction == Direction::Inbound)
+        .expect("inbound 1 exists");
+    assert_eq!(inbound.orig_tc, "跑馬地 (上)");
+    assert_eq!(inbound.dest_tc, "中環 (港澳碼頭)");
+}
+
+/// 21. A malformed seq is a parse error, not a silent stop 0.
+#[test]
+fn a_bad_seq_is_an_error() {
+    let poisoned = r#"{"data":[{"route":"1A","bound":"O","service_type":1,
+        "seq":null,"stop":"ABC"}]}"#;
+    assert!(kmb::parse_route_stops(poisoned).is_err());
+    assert!(ctb::parse_route_stops(poisoned).is_err());
+}
+
+/// 22. Exit codes are observable from outside the process.
+#[test]
+fn binary_exit_codes() {
+    let bin = env!("CARGO_BIN_EXE_hkbus");
+
+    let no_args = std::process::Command::new(bin).output().unwrap();
+    assert_eq!(no_args.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&no_args.stderr).contains("no route given"));
+
+    let bad_interval = std::process::Command::new(bin)
+        .args(["watch", "1A", "--every", "30"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_interval.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_interval.stderr).contains("bad interval"));
+
+    let help = std::process::Command::new(bin)
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("hkbus"));
 }
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {

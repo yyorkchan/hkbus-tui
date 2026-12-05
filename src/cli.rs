@@ -5,12 +5,7 @@ use clap::{Parser, Subcommand};
 use std::time::Duration;
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "hkbus",
-    version,
-    about = "Hong Kong bus next-arrival board",
-    args_conflicts_with_subcommands = true
-)]
+#[command(name = "hkbus", version, about = "Hong Kong bus next-arrival board")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Cmd>,
@@ -150,7 +145,7 @@ impl Cli {
     }
 }
 
-/// `30s`, `90s`, `2m` -> a duration. A bare number is rejected on purpose.
+/// `outbound` / `inbound` -> a direction. `O` / `I` also work.
 pub fn parse_direction(input: &str) -> Result<crate::model::Direction, CliError> {
     match input.trim().to_lowercase().as_str() {
         "outbound" | "out" | "o" => Ok(crate::model::Direction::Outbound),
@@ -159,6 +154,7 @@ pub fn parse_direction(input: &str) -> Result<crate::model::Direction, CliError>
     }
 }
 
+/// `30s`, `90s`, `2m` -> a duration. A bare number is rejected on purpose.
 pub fn parse_interval(input: &str) -> Result<Duration, CliError> {
     let bad = || CliError::BadInterval(input.to_string());
     let trimmed = input.trim();
@@ -173,5 +169,6 @@ pub fn parse_interval(input: &str) -> Result<Duration, CliError> {
     if value == 0 {
         return Err(bad());
     }
-    Ok(Duration::from_secs(value * multiplier))
+    let seconds = value.checked_mul(multiplier).ok_or_else(bad)?;
+    Ok(Duration::from_secs(seconds))
 }

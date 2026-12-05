@@ -9,12 +9,14 @@ use hkbus_tui::format::{Fmt, format_board, format_json, format_stops, format_sto
 use hkbus_tui::http::UreqHttp;
 use hkbus_tui::model::{Direction, Operator, Route, Stop};
 use hkbus_tui::provider::{self, Error, Provider, ctb, kmb};
-use hkbus_tui::stop_match::{Selector, no_match, select_stops};
+use hkbus_tui::stop_match::{Selector, no_match, resolve_matches};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(4);
+const CLEAR_SCREEN: &str = "\u{1b}[2J\u{1b}[H";
+const ROUTE_LIST_LIMIT: usize = 40;
 
 enum AppError {
     Usage(String),
@@ -74,9 +76,11 @@ impl Out {
         self.buf.push('\n');
     }
 
-    fn flush(&mut self) -> Result<(), AppError> {
+    /// Writes what has been produced. Returns `false` when the reader has gone
+    /// away, which is a signal for `watch` to stop rather than spin.
+    fn flush(&mut self) -> Result<bool, AppError> {
         if self.buf.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let stdout = std::io::stdout();
         let mut handle = stdout.lock();
@@ -85,8 +89,8 @@ impl Out {
             .and_then(|()| handle.flush());
         self.buf.clear();
         match result {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
             Err(err) => Err(AppError::Usage(format!("cannot write output: {err}"))),
         }
     }
@@ -123,7 +127,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
     };
     let mut out = Out::default();
 
-    match action {
+    let result = match action {
         Action::Board { route, stop } => app.show(&route, stop.as_ref(), &mut out),
         Action::Watch { route, stop, every } => app.watch(&route, stop.as_ref(), every, &mut out),
         Action::Stops { route } => app.stops(&route, &mut out),
@@ -138,15 +142,17 @@ fn run(cli: Cli) -> Result<(), AppError> {
             Ok(())
         }
         Action::PinRemove { route } => app.pin_remove(&route, &mut out),
-    }?;
-    out.flush()
+    };
+
+    // Whatever the outcome, show what was produced: an ambiguity listing is only
+    // useful if it reaches the terminal before the error does.
+    match out.flush() {
+        Ok(_) => result,
+        Err(flush_error) => result.and(Err(flush_error)),
+    }
 }
 
 impl App {
-    fn now(&self) -> jiff::Timestamp {
-        self.fmt.now
-    }
-
     fn provider_for(&self, operator: Operator) -> &(dyn Provider + Sync) {
         match operator {
             Operator::Kmb => &self.kmb,
@@ -156,7 +162,7 @@ impl App {
 
     /// Routes whose number matches, in every direction and from every operator.
     fn resolve_routes(&self, number: &str) -> Result<Vec<Route>, AppError> {
-        let now = self.now();
+        let now = jiff::Timestamp::now();
         let mut matches: Vec<Route> = self
             .kmb
             .routes(now)?
@@ -186,11 +192,11 @@ impl App {
         selector: Option<&Selector>,
         out: &mut Out,
     ) -> Result<(), AppError> {
-        let mut printed = false;
         let routes = self.resolve_routes(number)?;
-        // A pin already answers "which direction?", so nothing else is printed.
-        let pin = self.config.pinned_stop(number);
-        for route in config::narrow_to_pin(&routes, pin) {
+        // Pins already answer "which direction?", so only their routes are shown.
+        let pinned = config::routes_with_pins(&routes, &self.config.pins);
+        let mut printed = false;
+        for route in pinned {
             printed |= self.show_one(route, selector, out)?;
         }
         if !printed {
@@ -209,46 +215,45 @@ impl App {
         selector: Option<&Selector>,
         out: &mut Out,
     ) -> Result<bool, AppError> {
-        let now = self.now();
+        // Reference lookups can take seconds on a cold cache, so the clock that
+        // counts the minutes is read after them, not before.
+        let now = jiff::Timestamp::now();
+        let fmt = Fmt {
+            now,
+            ..self.fmt.clone()
+        };
         let provider = self.provider_for(route.operator);
         let mut stops = provider.route_stops(route, now)?;
 
         let chosen: Vec<(u32, Stop)> = match selector {
-            Some(selector) => {
-                let found = select_stops(&stops, selector);
-                if found.is_empty() {
-                    return Ok(false);
-                }
-                found
-                    .iter()
-                    .map(|route_stop| (route_stop.seq, route_stop.stop.clone()))
-                    .collect()
-            }
-            None => match self.pinned_for(route) {
+            Some(selector) => resolve_matches(provider, &mut stops, selector, now),
+            None => match self.pinned_stop_of(route) {
                 Some((seq, stop_id)) => stops
                     .iter()
                     .filter(|route_stop| route_stop.stop.id == stop_id || route_stop.seq == seq)
                     .map(|route_stop| (route_stop.seq, route_stop.stop.clone()))
                     .collect(),
-                None => {
-                    provider::fill_names(provider, &mut stops, now);
-                    if self.json {
-                        out.line(&format_stops_json(&stops));
-                        return Ok(true);
-                    }
-                    out.line(&format_stops(route, &stops, &self.fmt));
-                    out.line("");
-                    out.line(&format!(
-                        "下一步 / next: hkbus {} <seq>   例: hkbus {} {}",
-                        route.route, route.route, 1
-                    ));
-                    return Ok(true);
-                }
+                // No pin, or a pin whose stop has left the route: show the list.
+                None => Vec::new(),
             },
         };
 
         if chosen.is_empty() {
-            return Ok(false);
+            if selector.is_some() {
+                return Ok(false);
+            }
+            provider::fill_names(provider, &mut stops, now);
+            if self.json {
+                out.line(&format_stops_json(&stops));
+                return Ok(true);
+            }
+            out.line(&format_stops(route, &stops, &fmt));
+            out.line("");
+            out.line(&format!(
+                "下一步 / next: hkbus {} <seq>   例: hkbus {} 1",
+                route.route, route.route
+            ));
+            return Ok(true);
         }
 
         for (seq, mut stop) in chosen {
@@ -260,17 +265,16 @@ impl App {
             if self.json {
                 out.line(&format_json(route, &stop, &board));
             } else {
-                out.line(&format_board(route, &stop, &board, &self.fmt));
+                out.line(&format_board(route, &stop, &board, &fmt));
                 out.blank();
             }
         }
         Ok(true)
     }
 
-    fn pinned_for(&self, route: &Route) -> Option<(u32, String)> {
+    fn pinned_stop_of(&self, route: &Route) -> Option<(u32, String)> {
         self.config
-            .pinned_stop(&route.route)
-            .filter(|pin| pin.operator == route.operator && pin.direction == route.direction)
+            .pinned_stop_for(route)
             .map(|pin| (pin.stop_seq, pin.stop_id.clone()))
     }
 
@@ -282,37 +286,53 @@ impl App {
         out: &mut Out,
     ) -> Result<(), AppError> {
         loop {
-            self.fmt.now = jiff::Timestamp::now();
-            out.buf.push_str("\u{1b}[2J\u{1b}[H");
+            if !self.json {
+                out.buf.push_str(CLEAR_SCREEN);
+            }
             match self.show(number, selector, out) {
                 Ok(()) => {}
                 Err(AppError::Network(message)) => {
-                    out.line(&format!(
-                        "更新失敗 / refresh failed: {message} — retrying in {}s",
-                        every.as_secs()
-                    ));
+                    let line = if self.json {
+                        serde_json::json!({ "error": message }).to_string()
+                    } else {
+                        format!(
+                            "更新失敗 / refresh failed: {message} — retrying in {}s",
+                            every.as_secs()
+                        )
+                    };
+                    out.line(&line);
                 }
                 Err(other) => return Err(other),
             }
-            out.flush()?;
+            if !out.flush()? {
+                return Ok(());
+            }
             std::thread::sleep(every);
         }
     }
 
     fn stops(&self, number: &str, out: &mut Out) -> Result<(), AppError> {
-        let now = self.now();
+        let now = jiff::Timestamp::now();
         for route in self.resolve_routes(number)? {
             let provider = self.provider_for(route.operator);
             let mut stops = provider.route_stops(&route, now)?;
             provider::fill_names(provider, &mut stops, now);
-            out.line(&format_stops(&route, &stops, &self.fmt));
-            out.blank();
+            if self.json {
+                out.line(&format_stops_json(&stops));
+            } else {
+                let fmt = Fmt {
+                    now,
+                    ..self.fmt.clone()
+                };
+                out.line(&format_stops(&route, &stops, &fmt));
+                out.blank();
+            }
         }
         Ok(())
     }
 
     fn routes(&self, query: Option<&str>, out: &mut Out) -> Result<(), AppError> {
-        let now = self.now();
+        let now = jiff::Timestamp::now();
         let needle = query.unwrap_or("").trim().to_lowercase();
         let mut routes: Vec<Route> = self
             .kmb
@@ -344,7 +364,26 @@ impl App {
                 query.unwrap_or("")
             )));
         }
-        for route in routes.iter().take(40) {
+
+        if self.json {
+            let items: Vec<serde_json::Value> = routes
+                .iter()
+                .take(ROUTE_LIST_LIMIT)
+                .map(|route| {
+                    serde_json::json!({
+                        "route": route.route,
+                        "operator": route.operator.label(),
+                        "direction": route.direction.code(),
+                        "orig_tc": route.orig_tc,
+                        "dest_tc": route.dest_tc,
+                    })
+                })
+                .collect();
+            out.line(&serde_json::json!({ "routes": items }).to_string());
+            return Ok(());
+        }
+
+        for route in routes.iter().take(ROUTE_LIST_LIMIT) {
             out.line(&format!(
                 "{:<5} {:<4} {}  {} → {}",
                 route.route,
@@ -352,6 +391,12 @@ impl App {
                 route.direction.code(),
                 route.orig(self.fmt.en),
                 route.dest(self.fmt.en)
+            ));
+        }
+        if routes.len() > ROUTE_LIST_LIMIT {
+            out.line(&format!(
+                "… and {} more — narrow the query",
+                routes.len() - ROUTE_LIST_LIMIT
             ));
         }
         Ok(())
@@ -364,7 +409,7 @@ impl App {
         direction: Option<Direction>,
         out: &mut Out,
     ) -> Result<(), AppError> {
-        let now = self.now();
+        let now = jiff::Timestamp::now();
         let mut candidates: Vec<(Route, u32, Stop)> = Vec::new();
         for route in self.resolve_routes(number)? {
             if direction.is_some_and(|wanted| route.direction != wanted) {
@@ -372,15 +417,16 @@ impl App {
             }
             let provider = self.provider_for(route.operator);
             let mut stops = provider.route_stops(&route, now)?;
-            provider::fill_names(provider, &mut stops, now);
-            if let Some(route_stop) = select_stops(&stops, selector).first() {
-                candidates.push((route, route_stop.seq, route_stop.stop.clone()));
+            for (seq, stop) in resolve_matches(provider, &mut stops, selector, now) {
+                candidates.push((route.clone(), seq, stop));
             }
         }
 
         let (route, seq, stop) = match candidates.len() {
             1 => candidates.remove(0),
-            0 => return Err(AppError::NotFound(no_match(selector).to_string())),
+            0 => {
+                return Err(AppError::NotFound(no_match(selector).to_string()));
+            }
             _ => {
                 for (route, seq, stop) in &candidates {
                     out.line(&format!(
@@ -394,7 +440,7 @@ impl App {
                     ));
                 }
                 return Err(AppError::Usage(
-                    "ambiguous: add --dir outbound|inbound, or pin by stop name".to_string(),
+                    "ambiguous: add --dir outbound|inbound, or use the seq number".to_string(),
                 ));
             }
         };
@@ -413,6 +459,12 @@ impl App {
     }
 
     fn list_pins(&self, out: &mut Out) {
+        if self.json {
+            let pins =
+                serde_json::to_string(&self.config.pins).unwrap_or_else(|_| "[]".to_string());
+            out.line(&format!("{{\"pins\":{pins}}}"));
+            return;
+        }
         if self.config.pins.is_empty() {
             out.line("no pins yet — hkbus pin add 1A 12");
             return;
@@ -424,7 +476,7 @@ impl App {
                 format!(" · {}", pin.stop_name_en)
             };
             out.line(&format!(
-                "{:<5} {:<4} {}  seq {:<3} {}{}",
+                "{:<5} {:<7} {}  seq {:<3} {}{}",
                 pin.route,
                 pin.operator.label(),
                 pin.direction.code(),

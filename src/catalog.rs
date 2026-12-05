@@ -37,8 +37,10 @@ pub fn is_fresh(path: &Path, ttl: Duration, now: jiff::Timestamp) -> bool {
     let Ok(modified) = meta.modified() else {
         return false;
     };
-    let Ok(age) = modified.elapsed() else {
+    let Ok(since_epoch) = modified.duration_since(std::time::UNIX_EPOCH) else {
         return false;
     };
-    age.as_secs() < ttl.as_secs() && now.as_second() > 0
+    let age = now.as_second() - since_epoch.as_secs() as i64;
+    // A future mtime means the clock moved; refetch rather than trust it.
+    age >= 0 && (age as u64) < ttl.as_secs()
 }

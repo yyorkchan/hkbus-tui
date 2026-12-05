@@ -1,0 +1,28 @@
+{
+ "type": "Route",
+ "version": "2.0",
+ "data": [
+  {
+   "co": "CTB",
+   "route": "1",
+   "orig_tc": "中環 (港澳碼頭)",
+   "orig_en": "Central (Macao Ferry)",
+   "dest_tc": "跑馬地 (上)",
+   "dest_en": "Happy Valley (Upper)",
+   "orig_sc": "中环 (港澳码头)",
+   "dest_sc": "跑马地 (上)",
+   "data_timestamp": "2026-12-05T05:00:02+08:00"
+  },
+  {
+   "co": "CTB",
+   "route": "2",
+   "orig_tc": "嘉亨灣",
+   "orig_en": "Grand Promenade",
+   "dest_tc": "中環 (港澳碼頭)",
+   "dest_en": "Central (Macao Ferry)",
+   "orig_sc": "嘉亨湾",
+   "dest_sc": "中环 (港澳码头)",
+   "data_timestamp": "2026-12-05T05:00:02+08:00"
+  }
+ ]
+}

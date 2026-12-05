@@ -2,7 +2,9 @@
 
 use crate::http::Http;
 use crate::model::{Direction, Eta, Operator, Route, RouteStop, Stop};
-use crate::provider::{Cached, Error, Provider, envelope_data, optional_field, text_field};
+use crate::provider::{
+    Cached, Error, Provider, STOP_TTL, envelope_data, optional_field, text_field,
+};
 use jiff::Timestamp;
 
 const BASE: &str = "https://rt.data.gov.hk/v2/transport/citybus";
@@ -51,7 +53,9 @@ impl<H: Http + Sync> Provider for Client<H> {
 
     fn stop(&self, id: &str, now: Timestamp) -> Result<Stop, Error> {
         let url = format!("{BASE}/stop/{id}");
-        let body = self.cached.get(&url, &format!("ctb-stop-{id}"), now)?;
+        let body = self
+            .cached
+            .get_with_ttl(&url, &format!("ctb-stop-{id}"), STOP_TTL, now)?;
         parse_stop(&body)
     }
 
@@ -111,14 +115,20 @@ pub fn parse_route_stops(body: &str) -> Result<Vec<RouteStop>, Error> {
         .ok_or_else(|| Error::Parse("route-stop is not an array".to_string()))?;
     let mut stops: Vec<RouteStop> = items
         .iter()
-        .map(|item| RouteStop {
-            seq: text_field(item, "seq").parse().unwrap_or(0),
-            stop: Stop {
-                id: text_field(item, "stop"),
-                ..Stop::default()
-            },
+        .map(|item| {
+            let raw_seq = text_field(item, "seq");
+            let seq = raw_seq
+                .parse::<u32>()
+                .map_err(|_| Error::Parse(format!("bad seq \"{raw_seq}\" in route-stop")))?;
+            Ok(RouteStop {
+                seq,
+                stop: Stop {
+                    id: text_field(item, "stop"),
+                    ..Stop::default()
+                },
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, Error>>()?;
     stops.sort_by_key(|s| s.seq);
     Ok(stops)
 }

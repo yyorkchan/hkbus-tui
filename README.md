@@ -32,14 +32,18 @@ hkbus pin ls
 hkbus pin rm 1A
 ```
 
-Global flags: `--json` `--limit N` `--en` `--every 30s|2m`.
+Global flags (before or after the subcommand): `--json` `--limit N` `--en`.
+`watch` has its own `--every 30s|2m`.
+
+`hkbus routes` prints at most 40 matches and says how many it hid. `--limit` applies
+to board rows, not to the stop or route lists.
 
 ## Exit codes
 
 | code | meaning |
 |-----:|---------|
 | 0 | 成功 / success |
-| 1 | 用法錯誤 / bad usage |
+| 1 | 用法錯誤或本機檔案錯誤 / bad usage or local file error |
 | 2 | 網絡或 API 失敗 / network or API failure |
 | 3 | 搵唔到路線或站 / unknown route or stop |
 
@@ -63,6 +67,8 @@ repository since deleted) is credited as prior art.
   days, under `$XDG_CACHE_HOME/hkbus` (or `~/.cache/hkbus`).
 - **冇預報就話冇預報。** When an operator publishes nothing we say 「沒有預報」 and print
   the fetch time. We never guess "last bus departed".
+- **LWB 顯示為 KMB.** 龍運同九巴共用同一個 API 同站點編號空間，所以龍運路線
+  （例如 E33）嘅預報會標示為 KMB。呢個係顯示問題，唔影響數據。
 - **唔會估你位置。** No geolocation: the stop is the one you pinned. See
   [docs/adr/0003](./docs/adr/0003-no-geolocation-and-eta-is-never-cached.md).
 
