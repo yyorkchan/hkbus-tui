@@ -20,7 +20,7 @@ cargo install --git https://github.com/yyorkchan/hkbus-tui      # 由原始碼�
 # 或者由 GitHub Releases 下載 hkbus-aarch64-apple-darwin.tar.gz
 ```
 
-由本機 clone 開發時，`cargo build` **唔會**把 `hkbus` 放上 `PATH`（只會留在
+由本機 clone 開發時，`cargo build` **唔會**將 `hkbus` 放上 `PATH`（只會留在
 `target/debug/`）。要喺終端直接打 `hkbus`：
 
 ```sh
@@ -48,12 +48,12 @@ to board rows, not to the stop or route lists.
 
 ## Exit codes
 
-| code | meaning |
-|-----:|---------|
-| 0 | 成功 / success |
-| 1 | 用法錯誤或本機檔案錯誤 / bad usage or local file error |
-| 2 | 網絡或 API 失敗 / network or API failure |
-| 3 | 搵唔到路線或站 / unknown route or stop |
+| code | meaning                                                |
+| ---: | ------------------------------------------------------ |
+|    0 | 成功 / success                                         |
+|    1 | 用法錯誤或本機檔案錯誤 / bad usage or local file error |
+|    2 | 網絡或 API 失敗 / network or API failure               |
+|    3 | 搵唔到路線或站 / unknown route or stop                 |
 
 Board goes to stdout, human errors to stderr, so `hkbus 1A > board.txt` stays clean.
 
